@@ -27,6 +27,7 @@ EXPECTED_TOOLS = {
     "resolve_request",
     "close_request",
     "add_note",
+    "add_request_attachment",
     "delete_note",
     "add_worklog",
     "list_worklogs",
@@ -48,7 +49,10 @@ def _fake_api(monkeypatch, *, close_fails: bool = False):
     """Replace sdp_mcp._request with a recorder. Returns the call list."""
     calls: list[dict] = []
 
-    def fake(method, path, *, params=None, input_data=None, form=False):
+    def fake(
+        method, path, *, params=None, input_data=None, form=False, files=None,
+        multipart_data=None,
+    ):
         calls.append(
             {
                 "method": method,
@@ -56,6 +60,8 @@ def _fake_api(monkeypatch, *, close_fails: bool = False):
                 "params": params,
                 "input_data": input_data,
                 "form": form,
+                "files": files,
+                "multipart_data": multipart_data,
             }
         )
         if path == "/statuses":
@@ -284,6 +290,30 @@ def test_add_note(monkeypatch):
     assert note["show_to_requester"] is True
 
 
+def test_add_request_attachment_uses_multipart_upload(monkeypatch, tmp_path):
+    calls = _fake_api(monkeypatch)
+    image = tmp_path / "screenshot.png"
+    image.write_bytes(b"png data")
+
+    out = json.loads(sdp_mcp.add_request_attachment("101", str(image)))
+
+    call = _call_of(calls, "POST", "/requests/101/_uploads")
+    assert call["input_data"] is None
+    assert call["multipart_data"] == {"addtoattachment": "true"}
+    filename, handle, content_type = call["files"]["filename"]
+    assert filename == "screenshot.png"
+    assert content_type == "image/png"
+    assert handle.closed
+    assert out["response_status"]["status"] == "success"
+
+
+def test_add_request_attachment_rejects_missing_file(monkeypatch, tmp_path):
+    calls = _fake_api(monkeypatch)
+    with pytest.raises(ValueError, match="not a file"):
+        sdp_mcp.add_request_attachment("101", str(tmp_path / "missing.png"))
+    assert calls == []
+
+
 def test_delete_note(monkeypatch):
     calls = _fake_api(monkeypatch)
     sdp_mcp.delete_note("101", "n1")
@@ -454,7 +484,7 @@ def test_annotation_values_are_sane(registered_tools):
     for name in ("delete_request", "delete_note", "delete_worklog"):
         assert by_name[name].destructive_hint is True
     # creates are not idempotent (each call makes a new object)
-    for name in ("create_request", "add_note", "add_worklog"):
+    for name in ("create_request", "add_note", "add_worklog", "add_request_attachment"):
         assert by_name[name].idempotent_hint is False
     # the static filter list never leaves the process
     assert by_name["list_request_filters"].open_world_hint is False

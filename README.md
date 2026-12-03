@@ -131,6 +131,7 @@ Or, running directly with python and passing env inline:
 | `resolve_request` | Set a resolution (required before close); `close=true` closes in one step |
 | `close_request` | Close with closure code + comments |
 | `add_note` / `delete_note` | Add / remove a note (private by default) |
+| `add_request_attachment` | Upload one local file and attach it to a request |
 | `add_worklog` / `list_worklogs` / `delete_worklog` | Log, list, delete work time |
 | `delete_request` / `restore_request` | Trash / permanently delete / restore |
 | `list_technicians`, `list_groups`, `list_priorities`, `list_statuses`, `list_closure_codes`, `list_request_templates`, `list_cii_types`, `list_requesters` | Name/ID lookups |

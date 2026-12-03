@@ -24,6 +24,7 @@ groups, priorities, statuses, templates, requesters).
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import re
 import sys
@@ -181,7 +182,8 @@ mcp = MCPServer(
         "Closed requests even when named 'Open' — always filter results by "
         "the status field client-side. "
         "Use list_worklogs to check logged time; the time_elapsed field on "
-        "requests is unreliable."
+        "requests is unreliable. Use add_request_attachment to upload a local "
+        "file to a request."
     ),
 )
 
@@ -228,6 +230,8 @@ def _request(
     params: Optional[dict[str, Any]] = None,
     input_data: Optional[dict[str, Any]] = None,
     form: bool = False,
+    files: Optional[dict[str, Any]] = None,
+    multipart_data: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
     """Call the SDP v3 API. GET list operations send input_data as a query
     parameter; mutations send it as a form field (form=True). The worklogs
@@ -240,8 +244,12 @@ def _request(
         **_auth_header(),
     }
     query = dict(params or {})
-    body = None
-    if input_data is not None:
+    body: Any = None
+    if files is not None:
+        if input_data is not None:
+            raise ValueError("input_data cannot be combined with multipart files")
+        body = multipart_data or {}
+    elif input_data is not None:
         if form or method.upper() in ("POST", "PUT"):
             body = {"input_data": json.dumps(input_data)}
         else:
@@ -250,14 +258,16 @@ def _request(
         # list_info is only valid *inside* the input_data wrapper
         query["input_data"] = json.dumps({"list_info": query.pop("list_info")})
 
-    resp = httpx2.request(
-        method,
-        url,
-        headers=headers,
-        params=query if query else None,
-        data=body,
-        timeout=30.0,
-    )
+    request_kwargs: dict[str, Any] = {
+        "headers": headers,
+        "params": query if query else None,
+        "data": body,
+        "timeout": 30.0,
+    }
+    if files is not None:
+        # Let httpx2 generate the multipart Content-Type boundary.
+        request_kwargs["files"] = files
+    resp = httpx2.request(method, url, **request_kwargs)
     if resp.status_code >= 400:
         body = resp.text[:2000]
         try:
@@ -735,6 +745,29 @@ def add_note(
         input_data={"request_note": note},
         form=True,
     )
+    return json.dumps(data, indent=2)
+
+
+@mcp.tool(annotations=_CREATE)
+def add_request_attachment(request_id: str, file_path: str) -> str:
+    """Upload and attach one local file to a ServiceDesk Plus request.
+
+    The file is sent as multipart/form-data to the request's ``_uploads``
+    endpoint. Only one file is uploaded per call; call again for additional
+    files. The path must be readable by the MCP server process.
+    """
+    path = os.path.abspath(os.path.expanduser(file_path))
+    if not os.path.isfile(path):
+        raise ValueError(f"Attachment path is not a file: {path}")
+    filename = os.path.basename(path)
+    content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    with open(path, "rb") as attachment:
+        data = _request(
+            "POST",
+            f"/requests/{request_id}/_uploads",
+            files={"filename": (filename, attachment, content_type)},
+            multipart_data={"addtoattachment": "true"},
+        )
     return json.dumps(data, indent=2)
 
 
